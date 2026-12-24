@@ -15,7 +15,7 @@ import animeheavenHandler          from "./providers/animeheaven.js";
 import mmaniHandler                from "./providers/mmani.js";
 import animesaltHandler            from "./providers/animesalt.js";
 import { getEpisodesResponse, getFilteredEpisodesResponse } from "./core/episode-cache.js";
-import { resolveProviders }         from "./core/episode-strategy.js";
+import { resolveProviders, getDisabledProviders, isProviderDisabled } from "./core/episode-strategy.js";
 import { getAsync, setAsync, isFresh, mapTTL, WATCH_TTL, _CACHE_ENABLED } from "./core/smartcache.js";
 
 function json(data, status = 200) {
@@ -33,6 +33,27 @@ function rewriteRequest(request, newPath) {
   const u = new URL(request.url);
   u.pathname = newPath;
   return new Request(u.toString(), { method: request.method, headers: request.headers });
+}
+
+async function generalAudienceError(anilistId) {
+  try {
+    const media = await getMedia(anilistId);
+    if (!media || media.isAdult !== false) {
+      const adult = media?.isAdult === true;
+      return json({
+        error: adult
+          ? "This API only serves general-audience titles."
+          : "Unable to verify this title's audience classification. Playback is blocked.",
+        code: "GENERAL_AUDIENCE_ONLY",
+      }, adult ? 403 : 503);
+    }
+    return null;
+  } catch {
+    return json({
+      error: "Unable to verify this title's audience classification. Playback is blocked.",
+      code: "GENERAL_AUDIENCE_ONLY",
+    }, 503);
+  }
 }
 
 const watchInflight = new Map();
@@ -81,6 +102,22 @@ export default {
       });
     }
 
+    const disabledRoute = path.match(/^\/(?:watch|stream)\/([a-z0-9_-]+)(?:\/|$)/i);
+    if (disabledRoute && isProviderDisabled(disabledRoute[1])) {
+      return json({
+        error: "This provider is temporarily disabled.",
+        code: "PROVIDER_DISABLED",
+        provider: disabledRoute[1].toLowerCase(),
+      }, 503);
+    }
+
+    const directPlayback = path.match(/^\/watch\/[a-z0-9_-]+\/(\d+)\/(?:sub|dub)\//i)
+      || path.match(/^\/stream\/reanime\/(\d+)\/(?:sub|dub)\//i);
+    if (directPlayback) {
+      const audienceError = await generalAudienceError(directPlayback[1]);
+      if (audienceError) return audienceError;
+    }
+
     let m = path.match(/^\/map\/(\d+)\/?$/);
     if (m) {
       const anilistId = m[1];
@@ -112,6 +149,9 @@ export default {
         return json({ error: "No valid providers specified", unknown }, 400);
       }
 
+      const audienceError = await generalAudienceError(anilistId);
+      if (audienceError) return audienceError;
+
       try {
         const data = await getFilteredEpisodesResponse(anilistId, resolved, includeMap);
         if (unknown.length) data._unknownProviders = unknown;
@@ -125,6 +165,8 @@ export default {
     if (m) {
       const anilistId = m[1];
       const includeMap = url.searchParams.get("map") !== "false";
+      const audienceError = await generalAudienceError(anilistId);
+      if (audienceError) return audienceError;
       try {
         return json(await getEpisodesResponse(anilistId, env, includeMap));
       } catch (e) {
@@ -279,6 +321,7 @@ export default {
     return json({
       name: `Anivexa API ${env?.API_VERSION ?? "unknown"}`,
       cache: _CACHE_ENABLED,
+      disabledProviders: [...getDisabledProviders()],
       providers: [
         "anihq",
         "reanime",
