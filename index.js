@@ -124,8 +124,9 @@ export default {
     m = path.match(/^\/episodes\/(\d+)\/?$/);
     if (m) {
       const anilistId = m[1];
+      const includeMap = url.searchParams.get("map") !== "false";
       try {
-        return json(await getEpisodesResponse(anilistId, env));
+        return json(await getEpisodesResponse(anilistId, env, includeMap));
       } catch (e) {
         return json({ error: e.message }, 500);
       }
