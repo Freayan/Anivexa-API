@@ -81,7 +81,7 @@ async function getMedia(anilistId) {
     if (!al) throw new Error(`No data found for AniList ID ${id}`);
     const media = {
       id,
-      isAdult: al.isAdult === true,
+      isAdult: typeof al.isAdult === "boolean" ? al.isAdult : null,
       idMal: al.idMal ?? arm?.myanimelist ?? null,
       title: {
         english: al.title?.english ?? null,
