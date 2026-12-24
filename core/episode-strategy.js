@@ -19,6 +19,15 @@ import { getEpisodes as animesaltEpisodes } from "../providers/animesalt.js";
 const inflight  = new Map();
 const bgRunning = new Set();
 
+const PROVIDER_TIMEOUT_MS = (() => {
+  const configured = typeof process !== "undefined"
+    ? Number(process.env.EPISODE_PROVIDER_TIMEOUT_MS)
+    : NaN;
+  return Number.isFinite(configured) && configured >= 1000
+    ? Math.min(configured, 20000)
+    : 10000;
+})();
+
 function dedupe(key, fn) {
   if (inflight.has(key)) return inflight.get(key);
   const p = Promise.resolve().then(fn).finally(() => inflight.delete(key));
@@ -71,8 +80,34 @@ function orderEpisodeFields(data) {
 }
 
 async function safe(label, fn) {
-  try   { return { ok: true,  data: orderEpisodeFields(await fn()) }; }
-  catch (e) { console.error(`[ep:${label}]`, e.message); return { ok: false, error: e.message, stack: e.stack }; }
+  const startedAt = Date.now();
+  let timeoutId;
+
+  try {
+    const timeout = new Promise((_, reject) => {
+      timeoutId = setTimeout(
+        () => reject(new Error(`Provider timed out after ${PROVIDER_TIMEOUT_MS}ms`)),
+        PROVIDER_TIMEOUT_MS
+      );
+    });
+
+    const data = await Promise.race([
+      Promise.resolve().then(fn),
+      timeout,
+    ]);
+
+    return { ok: true, data: orderEpisodeFields(data) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[ep:${label}] failed after ${Date.now() - startedAt}ms: ${message}`);
+    return {
+      ok: false,
+      error: message,
+      stack: error instanceof Error ? error.stack : undefined,
+    };
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  }
 }
 
 const PROVIDER_ALIASES = {
