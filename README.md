@@ -82,6 +82,20 @@ Fourteen providers are wired into the API. Coverage and stream availability vary
 
 ---
 
+## Temporarily disabling providers
+
+The API currently disables `anihq` and `reanime` by default because their upstream playback requests have been returning HTTP 403 from the deployed environment. Their provider modules remain in the repository.
+
+Set `DISABLED_PROVIDERS` to a comma-separated list to override the defaults, for example:
+
+```env
+DISABLED_PROVIDERS=anihq,reanime
+```
+
+Set `DISABLED_PROVIDERS=none` (or an empty value) to enable all registered providers again after their upstream availability has been verified. Disabled providers are omitted from provider execution and direct watch/stream requests return HTTP 503 with code `PROVIDER_DISABLED`.
+
+The API also fails closed for titles whose AniList audience classification is adult or cannot be verified. Only general-audience titles are served.
+
 ## Routes
 
 ```
