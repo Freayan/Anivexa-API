@@ -8,21 +8,21 @@ import {
   isProviderDisabled,
 } from "../core/episode-strategy.js";
 
-function withDisabledProviders(value, fn) {
+async function withDisabledProviders(value, fn) {
   const previous = process.env.DISABLED_PROVIDERS;
   if (value === undefined) delete process.env.DISABLED_PROVIDERS;
   else process.env.DISABLED_PROVIDERS = value;
 
   try {
-    return fn();
+    return await fn();
   } finally {
     if (previous === undefined) delete process.env.DISABLED_PROVIDERS;
     else process.env.DISABLED_PROVIDERS = previous;
   }
 }
 
-test("AniHQ and ReAnime are disabled by default", () => {
-  withDisabledProviders(undefined, () => {
+test("AniHQ and ReAnime are disabled by default", async () => {
+  await withDisabledProviders(undefined, async () => {
     assert.deepEqual([...getDisabledProviders()].sort(), ["anihq", "reanime"]);
     assert.equal(isProviderDisabled("anihq"), true);
     assert.equal(isProviderDisabled("reanime"), true);
@@ -30,8 +30,8 @@ test("AniHQ and ReAnime are disabled by default", () => {
   });
 });
 
-test("DISABLED_PROVIDERS=none enables all registered providers", () => {
-  withDisabledProviders("none", () => {
+test("DISABLED_PROVIDERS=none enables all registered providers", async () => {
+  await withDisabledProviders("none", async () => {
     assert.equal(getDisabledProviders().size, 0);
     assert.equal(isProviderDisabled("anihq"), false);
     assert.equal(isProviderDisabled("reanime"), false);
