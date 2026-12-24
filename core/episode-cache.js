@@ -214,7 +214,13 @@ export async function getEpisodesResponse(anilistId, env, includeMap = true) {
 
   if (entry && hasCurrentProviders(entry.data)) {
     scheduleRefresh(anilistId, entry, env);
-    return includeMap ? entry.data : withoutMappings(entry.data);
+    if (!includeMap) return withoutMappings(entry.data);
+    if (Object.prototype.hasOwnProperty.call(entry.data, "mappings")) {
+      return entry.data;
+    }
+
+    const mappingResult = await mapAnimeIds(anilistId).catch(() => null);
+    return { ...entry.data, mappings: mappingResult?.mappings ?? null };
   }
 
   const [media, anizip] = await resolveShared(anilistId);
