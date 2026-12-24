@@ -1,6 +1,6 @@
 import { forgetMedia, getMedia } from "./anilist.js";
 import { mapAnimeIds } from "./mapper.js";
-import { buildEpisodesWithCache, buildFilteredEpisodesWithCache } from "./episode-strategy.js";
+import { buildEpisodesWithCache, buildFilteredEpisodesWithCache, isProviderDisabled } from "./episode-strategy.js";
 import { get, set, getAsync, setAsync, needsRefresh, delAsync, delByPrefixAsync } from "./smartcache.js";
 
 const ANIZIP = "https://api.ani.zip/mappings";
@@ -38,7 +38,13 @@ function latestEpisodeFromResponse(data) {
 }
 
 function hasCurrentProviders(data) {
-  return data &&
+  const names = [
+    "anihq", "reanime", "anikoto", "animegg", "animenosub", "anizone",
+    "pahenime", "kaa", "animedunya", "animeonsen", "anipm",
+    "animeheaven", "mmani", "animesalt",
+  ];
+
+  const hasExpectedShape = data &&
     Object.prototype.hasOwnProperty.call(data, "anizone") &&
     !Object.prototype.hasOwnProperty.call(data, "aniwaves") &&
     Object.prototype.hasOwnProperty.call(data, "animeonsen") &&
@@ -48,6 +54,13 @@ function hasCurrentProviders(data) {
     Object.prototype.hasOwnProperty.call(data, "pahenime") &&
     Object.prototype.hasOwnProperty.call(data, "animesalt") &&
     Object.prototype.hasOwnProperty.call(data, "anihq");
+
+  return Boolean(hasExpectedShape && names.every((name) => {
+    const provider = data[name];
+    return isProviderDisabled(name)
+      ? provider?.disabled === true
+      : provider?.disabled !== true;
+  }));
 }
 
 function hasProviderErrors(data) {
@@ -184,7 +197,7 @@ function scheduleRefresh(anilistId, entry, env) {
 
     const result = await buildResponse(anilistId, media, anizip, true, includeMap);
     const latestEpisode = latestEpisodeFromResponse(result);
-    await setAsync(`episodes:match4:${anilistId}`, result, FULL_TTL, NORMAL_PROBE_INTERVAL);
+    await setAsync(`episodes:match5:${anilistId}`, result, FULL_TTL, NORMAL_PROBE_INTERVAL);
     writeSyncState(anilistId, {
       lastProbeAt: Date.now(),
       lastSyncAt: Date.now(),
@@ -209,7 +222,7 @@ function scheduleRefresh(anilistId, entry, env) {
 }
 
 export async function getEpisodesResponse(anilistId, env, includeMap = true) {
-  const cacheKey = `episodes:match4:${anilistId}`;
+  const cacheKey = `episodes:match5:${anilistId}`;
   const entry = await getAsync(cacheKey);
 
   if (entry && hasCurrentProviders(entry.data)) {
