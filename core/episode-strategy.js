@@ -19,6 +19,30 @@ import { getEpisodes as animesaltEpisodes } from "../providers/animesalt.js";
 const inflight  = new Map();
 const bgRunning = new Set();
 
+const DEFAULT_DISABLED_PROVIDERS = ["anihq", "reanime"];
+const PROVIDER_NAMES = new Set([
+  "anihq", "reanime", "anikoto", "animegg", "animenosub", "anizone",
+  "pahenime", "kaa", "animedunya", "animeonsen", "anipm",
+  "animeheaven", "mmani", "animesalt",
+]);
+
+export function getDisabledProviders() {
+  const raw = typeof process !== "undefined"
+    ? process.env.DISABLED_PROVIDERS
+    : undefined;
+
+  if (raw === undefined) return new Set(DEFAULT_DISABLED_PROVIDERS);
+  if (raw.trim().toLowerCase() === "none") return new Set();
+
+  return new Set(raw.split(",")
+    .map((name) => name.trim().toLowerCase())
+    .filter((name) => PROVIDER_NAMES.has(name)));
+}
+
+export function isProviderDisabled(name) {
+  return getDisabledProviders().has(String(name).toLowerCase());
+}
+
 const PROVIDER_TIMEOUT_MS = (() => {
   const configured = typeof process !== "undefined"
     ? Number(process.env.EPISODE_PROVIDER_TIMEOUT_MS)
@@ -159,15 +183,20 @@ function providerFns(anilistId, status, ctx) {
 
 export async function buildFilteredEpisodesWithCache(anilistId, providers, media, anizip) {
   const status = media?.status ?? "RELEASING";
-  const ctx  = { media, anizip, maxPages: undefined };
-  const fns  = providerFns(anilistId, status, ctx);
+  const ctx = { media, anizip, maxPages: undefined };
+  const fns = providerFns(anilistId, status, ctx);
+  const selected = [...providers];
+  const disabled = selected.filter(isProviderDisabled);
+  const enabled = selected.filter((name) => !isProviderDisabled(name));
 
-  const pairs = await Promise.all(
-    [...providers].map(async (name) => {
-      const result = await safe(name, fns[name]);
-      return [name, result.ok ? result.data : { error: result.error, stack: result.stack }];
-    })
-  );
+  const pairs = await Promise.all(enabled.map(async (name) => {
+    const result = await safe(name, fns[name]);
+    return [name, result.ok ? result.data : { error: result.error, stack: result.stack }];
+  }));
+
+  for (const name of disabled) {
+    pairs.push([name, { error: "Provider disabled by DISABLED_PROVIDERS configuration." }]);
+  }
 
   return Object.fromEntries(pairs);
 }
@@ -175,38 +204,21 @@ export async function buildFilteredEpisodesWithCache(anilistId, providers, media
 export async function buildEpisodesWithCache(anilistId, media, anizip) {
   const status = media?.status ?? "RELEASING";
   const ctx = { media, anizip, maxPages: undefined };
+  const fns = providerFns(anilistId, status, ctx);
+  const names = Object.keys(fns);
 
-  const [anihq, reanime, anikoto, animegg, animenosub, anizone, pahenime, kaa, animedunya, animeonsen, anipm, animeheaven, mmani, animesalt] = await Promise.all([
-    safe("anihq",      () => withCache(`epv:match4:anihq:${anilistId}`,      status, () => anihqEpisodes(anilistId, ctx))),
-    safe("reanime",    () => withCache(`epv:match4:reanime:${anilistId}`,    status, () => reanimeEpisodes(anilistId, ctx))),
-    safe("anikoto",    () => withCache(`epv:match4:anikoto:${anilistId}`,    status, () => anikotoEpisodes(anilistId, ctx))),
-    safe("animegg",    () => withCache(`epv:match4:animegg:${anilistId}`,    status, () => animeggEpisodes(anilistId, ctx))),
-    safe("animenosub", () => withCache(`epv:match4:animenosub:${anilistId}`, status, () => animenosubEpisodes(anilistId, ctx))),
-    safe("anizone",    () => withCache(`epv:match4:anizone:${anilistId}`,    status, () => anizoneEpisodes(anilistId, ctx))),
-    safe("pahenime",   () => withCache(`epv:match4:pahenime:${anilistId}`, status, () => pahenimeEpisodes(anilistId, ctx))),
-    safe("kaa",        () => withCache(`epv:match4:kaa:${anilistId}`,        status, () => kaaEpisodes(anilistId, ctx))),
-    safe("animedunya", () => withCache(`epv:animedunya:${anilistId}`, status, () => animedunyaEpisodes(anilistId, ctx))),
-    safe("animeonsen", () => withCache(`epv:match4:animeonsen:${anilistId}`, status, () => animeonsenEpisodes(anilistId, ctx))),
-    safe("anipm",      () => withCache(`epv:match3:anipm:${anilistId}`,      status, () => anipmEpisodes(anilistId, ctx))),
-    safe("animeheaven", () => withCache(`epv:match1:animeheaven:${anilistId}`, status, () => animeheavenEpisodes(anilistId, ctx))),
-    safe("mmani",      () => withCache(`epv:match1:mmani:${anilistId}`,      status, () => mmaniEpisodes(anilistId, ctx))),
-    safe("animesalt",  () => withCache(`epv:match4:animesalt:${anilistId}`, status, () => animesaltEpisodes(anilistId, ctx))),
-  ]);
+  const pairs = await Promise.all(names.map(async (name) => {
+    if (isProviderDisabled(name)) {
+      return [name, { ok: false, error: "Provider disabled by DISABLED_PROVIDERS configuration." }];
+    }
+    return [name, await safe(name, fns[name])];
+  }));
 
-  return {
-    anihq:       anihq.ok       ? anihq.data       : { error: anihq.error,       stack: anihq.stack },
-    reanime:     reanime.ok     ? reanime.data     : { error: reanime.error,     stack: reanime.stack },
-    anikoto:     anikoto.ok     ? anikoto.data     : { error: anikoto.error,     stack: anikoto.stack },
-    animegg:     animegg.ok     ? animegg.data     : { error: animegg.error,     stack: animegg.stack },
-    animenosub:  animenosub.ok  ? animenosub.data  : { error: animenosub.error,  stack: animenosub.stack },
-    anizone:     anizone.ok     ? anizone.data     : { error: anizone.error,     stack: anizone.stack },
-    pahenime:    pahenime.ok    ? pahenime.data    : { error: pahenime.error,    stack: pahenime.stack },
-    kaa:         kaa.ok         ? kaa.data         : { error: kaa.error,         stack: kaa.stack },
-    animedunya:  animedunya.ok  ? animedunya.data  : { error: animedunya.error,  stack: animedunya.stack },
-    animeonsen:  animeonsen.ok  ? animeonsen.data  : { error: animeonsen.error,  stack: animeonsen.stack },
-    anipm:       anipm.ok       ? anipm.data       : { error: anipm.error,       stack: anipm.stack },
-    animeheaven: animeheaven.ok ? animeheaven.data : { error: animeheaven.error, stack: animeheaven.stack },
-    mmani:       mmani.ok       ? mmani.data       : { error: mmani.error,       stack: mmani.stack },
-    animesalt:   animesalt.ok   ? animesalt.data   : { error: animesalt.error,   stack: animesalt.stack },
-  };
+  return Object.fromEntries(pairs.map(([name, result]) => [
+    name,
+    result.ok ? result.data : {
+      error: result.error,
+      ...(result.stack ? { stack: result.stack } : {}),
+    },
+  ]));
 }
