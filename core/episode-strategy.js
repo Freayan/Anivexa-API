@@ -195,7 +195,7 @@ export async function buildFilteredEpisodesWithCache(anilistId, providers, media
   }));
 
   for (const name of disabled) {
-    pairs.push([name, { error: "Provider disabled by DISABLED_PROVIDERS configuration." }]);
+    pairs.push([name, { disabled: true }]);
   }
 
   return Object.fromEntries(pairs);
@@ -209,7 +209,7 @@ export async function buildEpisodesWithCache(anilistId, media, anizip) {
 
   const pairs = await Promise.all(names.map(async (name) => {
     if (isProviderDisabled(name)) {
-      return [name, { ok: false, error: "Provider disabled by DISABLED_PROVIDERS configuration." }];
+      return [name, { ok: false, disabled: true }];
     }
     return [name, await safe(name, fns[name])];
   }));
