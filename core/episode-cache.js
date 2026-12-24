@@ -50,6 +50,24 @@ function hasCurrentProviders(data) {
     Object.prototype.hasOwnProperty.call(data, "anihq");
 }
 
+function hasProviderErrors(data) {
+  const ignored = new Set(["page", "type", "mappings"]);
+  return Object.entries(data ?? {}).some(([name, provider]) => {
+    if (ignored.has(name) || !provider || typeof provider !== "object") {
+      return false;
+    }
+    return provider.ok === false || typeof provider.error === "string";
+  });
+}
+
+function withoutMappings(data) {
+  if (!data || !Object.prototype.hasOwnProperty.call(data, "mappings")) {
+    return data;
+  }
+  const { mappings, ...episodes } = data;
+  return episodes;
+}
+
 function latestEpisodeFromAniZip(anizip) {
   const nums = Object.keys(anizip?.episodes ?? {}).map(Number).filter(Number.isFinite);
   return nums.length ? Math.max(...nums) : null;
@@ -79,18 +97,18 @@ async function clearProviderCache(anilistId, media) {
   }
 }
 
-async function buildResponse(anilistId, media, anizip, forceRefresh = false) {
+async function buildResponse(anilistId, media, anizip, forceRefresh = false, includeMap = true) {
   if (forceRefresh) await clearProviderCache(anilistId, media);
 
   const [providerResult, mappingResult] = await Promise.all([
     buildEpisodesWithCache(anilistId, media, anizip),
-    mapAnimeIds(anilistId).catch(() => null),
+    includeMap ? mapAnimeIds(anilistId).catch(() => null) : Promise.resolve(null),
   ]);
 
   return {
     page: 1,
     type: "all",
-    mappings: mappingResult?.mappings ?? null,
+    ...(includeMap ? { mappings: mappingResult?.mappings ?? null } : {}),
     ...providerResult,
   };
 }
@@ -105,6 +123,10 @@ function probeInterval(state) {
 }
 
 function shouldRebuild(entry, media, anizip) {
+  // Failed provider results should be retried after the cache refresh interval,
+  // including for finished titles. A blocked provider must not be cached forever.
+  if (hasProviderErrors(entry?.data)) return needsRefresh(entry);
+
   if ((media?.status ?? "RELEASING") === "FINISHED") return false;
 
   const cachedLatest = latestEpisodeFromResponse(entry?.data) ?? 0;
@@ -146,6 +168,7 @@ function scheduleRefresh(anilistId, entry, env) {
     const [media, anizip] = await resolveShared(anilistId, true);
     const cachedLatest = latestEpisodeFromResponse(entry?.data);
     const next = media?.nextAiringEpisode ?? null;
+    const includeMap = Object.prototype.hasOwnProperty.call(entry?.data ?? {}, "mappings");
 
     if (!shouldRebuild(entry, media, anizip)) {
       writeSyncState(anilistId, {
@@ -159,7 +182,7 @@ function scheduleRefresh(anilistId, entry, env) {
       return;
     }
 
-    const result = await buildResponse(anilistId, media, anizip, true);
+    const result = await buildResponse(anilistId, media, anizip, true, includeMap);
     const latestEpisode = latestEpisodeFromResponse(result);
     await setAsync(`episodes:match4:${anilistId}`, result, FULL_TTL, NORMAL_PROBE_INTERVAL);
     writeSyncState(anilistId, {
@@ -185,17 +208,17 @@ function scheduleRefresh(anilistId, entry, env) {
   runBackground(env, task);
 }
 
-export async function getEpisodesResponse(anilistId, env) {
+export async function getEpisodesResponse(anilistId, env, includeMap = true) {
   const cacheKey = `episodes:match4:${anilistId}`;
   const entry = await getAsync(cacheKey);
 
   if (entry && hasCurrentProviders(entry.data)) {
     scheduleRefresh(anilistId, entry, env);
-    return entry.data;
+    return includeMap ? entry.data : withoutMappings(entry.data);
   }
 
   const [media, anizip] = await resolveShared(anilistId);
-  const result = await buildResponse(anilistId, media, anizip);
+  const result = await buildResponse(anilistId, media, anizip, false, includeMap);
   await setAsync(cacheKey, result, FULL_TTL, NORMAL_PROBE_INTERVAL);
   writeSyncState(anilistId, {
     lastProbeAt: Date.now(),
